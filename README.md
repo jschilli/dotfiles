@@ -40,8 +40,10 @@ conflicting files or links. Verify the three paths point to the canonical
 file before removing the staged copy. The public repository contains the
 bootstrap and configuration only.
 
-Apple may prompt you to install Command Line Tools. If Git is unavailable,
-run `xcode-select --install`, finish the installation, and rerun the command.
+If Git asks for Apple Command Line Tools, run `xcode-select --install` and
+finish the installation. If Git asks you to accept the Xcode license, run
+`sudo xcodebuild -license` to review it. Rerun the bootstrap after resolving
+the prompt.
 Homebrew and some apps may ask for administrator approval. Finish app sign-ins
 and macOS permission prompts in the apps when you first open them. If a cask
 blocks installation, resolve the prompt and rerun the installer. It reuses the

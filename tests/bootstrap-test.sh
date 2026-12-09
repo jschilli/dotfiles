@@ -16,7 +16,13 @@ printf 'synthetic coding instructions\n' >"$instructions"
 cat >"$scratch/bin/git" <<'MOCK'
 #!/bin/sh
 case "$1" in
-  --version) printf 'fixture git\n' ;;
+  --version)
+    if [ "${BOOTSTRAP_FIXTURE_LICENSE_PENDING:-0}" = 1 ]; then
+      printf 'Review the Xcode license with sudo xcodebuild -license\n'
+      exit 1
+    fi
+    printf 'fixture git\n'
+    ;;
   clone)
     [ "$2" = https://github.com/jschilli/dotfiles.git ] || exit 1
     ln -s "$BOOTSTRAP_FIXTURE_REPO" "$3" || exit 1
@@ -47,6 +53,14 @@ MOCK
 chmod +x "$scratch/bin/"*
 
 output=$scratch/output
+if BOOTSTRAP_FIXTURE_LICENSE_PENDING=1 "$repo_dir/install.sh" --without-tools >"$output" 2>&1; then
+  printf 'expected bootstrap to stop when Git needs Xcode license acceptance\n' >&2
+  exit 1
+fi
+grep -Fxq 'Review the Xcode license with sudo xcodebuild -license' "$output"
+grep -Fq 'then rerun the bootstrap' "$output"
+[ ! -e "$HOME/.dotfiles" ]
+
 "$repo_dir/install.sh" --without-integrations --agent-instructions "$instructions" >"$output"
 "$repo_dir/install.sh" --without-tools >"$output"
 [ "$(grep -cFx 'cloned dotfiles' "$BOOTSTRAP_FIXTURE_LOG")" -eq 1 ]

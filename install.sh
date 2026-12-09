@@ -10,8 +10,9 @@ die() {
 repo_dir=$HOME/.dotfiles
 repo_url=https://github.com/jschilli/dotfiles.git
 
-if ! git --version >/dev/null 2>&1; then
-  die 'install Apple Command Line Tools with xcode-select --install, then rerun the bootstrap'
+if ! git_status=$(git --version 2>&1); then
+  printf '%s\n' "$git_status" >&2
+  die 'Git is unavailable. Resolve the error above, then rerun the bootstrap.'
 fi
 
 if [ -e "$repo_dir" ] || [ -L "$repo_dir" ]; then
