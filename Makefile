@@ -1,4 +1,4 @@
-.PHONY: all darwin linux test
+.PHONY: all darwin linux test test-install
 
 all:
 	./install --profile auto
@@ -9,6 +9,9 @@ darwin:
 linux:
 	./install --profile linux
 
-test:
-	./tests/install-test.sh
+test: test-install
 	zsh ./tests/agentsview-update-launchd-test.zsh
+
+test-install:
+	./tests/install-test.sh
+	./tests/bootstrap-test.sh

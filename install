@@ -5,12 +5,15 @@ repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 profile=auto
 install_tools=1
 install_integrations=1
+agent_instructions=
 
 usage() {
   cat <<'USAGE'
-Usage: ./install [--profile auto|linux|darwin] [--without-tools] [--without-integrations]
+Usage: ./install [--profile auto|linux|darwin] [--without-tools]
+                 [--without-integrations] [--agent-instructions FILE]
 
 Install this repository into the current user's home directory.
+Supply private global coding-agent instructions with --agent-instructions FILE.
 
 Profiles:
   auto     Select linux or darwin from uname (default)
@@ -98,6 +101,71 @@ install_darwin_zsh_hook() {
     "the tracked dotfiles macOS Zsh configuration"
 }
 
+install_agent_instructions() {
+  canonical_instructions=$HOME/.agents/AGENTS.md
+  if [ -L "$canonical_instructions" ]; then
+    die "refusing to replace existing symlink: $canonical_instructions"
+  elif [ -e "$canonical_instructions" ]; then
+    [ -f "$canonical_instructions" ] && [ -r "$canonical_instructions" ] &&
+      [ -s "$canonical_instructions" ] || die "expected readable instructions in $canonical_instructions"
+    if [ -n "$agent_instructions" ]; then
+      cmp -s -- "$agent_instructions" "$canonical_instructions" ||
+        die "refusing to replace existing instructions: $canonical_instructions"
+    fi
+  elif [ -n "$agent_instructions" ]; then
+    (umask 077; mkdir -p "$HOME/.agents"; set -C; cat <"$agent_instructions" >"$canonical_instructions")
+    printf 'installed %s\n' "$canonical_instructions"
+  else
+    printf 'global agent instructions pending, rerun with --agent-instructions FILE\n'
+    return
+  fi
+
+  for instructions_link in "$HOME/.claude/CLAUDE.md" "$HOME/.codex/AGENTS.md" "$HOME/.gemini/AGENTS.md"; do
+    mkdir -p "$(dirname -- "$instructions_link")"
+    link_path ../.agents/AGENTS.md "$instructions_link"
+  done
+}
+
+brew_bin() {
+  if command -v brew >/dev/null 2>&1; then
+    command -v brew
+  elif [ -x /opt/homebrew/bin/brew ]; then
+    printf '%s\n' /opt/homebrew/bin/brew
+  elif [ -x /usr/local/bin/brew ]; then
+    printf '%s\n' /usr/local/bin/brew
+  else
+    return 1
+  fi
+}
+
+install_homebrew() {
+  if ! resolved_brew=$(brew_bin); then
+    brew_installer=$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)
+    /bin/bash -c "$brew_installer"
+    resolved_brew=$(brew_bin) || die 'Homebrew installer completed without a runnable brew'
+  fi
+  brew_env=$("$resolved_brew" shellenv sh)
+  eval "$brew_env"
+
+  "$resolved_brew" bundle install --no-upgrade --file="$repo_dir/Brewfile"
+}
+
+install_node() (
+  export NVM_DIR="$HOME/.nvm"
+  if [ ! -s "$NVM_DIR/nvm.sh" ]; then
+    mkdir -p "$NVM_DIR"
+    nvm_installer=$(curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh)
+    PROFILE=/dev/null /bin/bash -c "$nvm_installer"
+  fi
+  # nvm expects unset optional variables.
+  set +u
+  # shellcheck disable=SC1091
+  . "$NVM_DIR/nvm.sh"
+  nvm use --silent default || nvm install --lts --default
+  node --version
+  npm --version
+)
+
 herdr_bin() {
   if command -v herdr >/dev/null 2>&1; then
     command -v herdr
@@ -139,6 +207,13 @@ while [ "$#" -gt 0 ]; do
     --without-integrations)
       install_integrations=0
       shift
+      ;;
+    --agent-instructions)
+      [ "$#" -ge 2 ] || die '--agent-instructions requires a file'
+      agent_instructions=$2
+      [ -f "$agent_instructions" ] && [ -r "$agent_instructions" ] &&
+        [ -s "$agent_instructions" ] || die "expected a readable instructions file: $agent_instructions"
+      shift 2
       ;;
     -h|--help)
       usage
@@ -184,8 +259,13 @@ else
   install_darwin_zsh_hook
 fi
 install_herdr_config
+install_agent_instructions
 
 if [ "$install_tools" -eq 1 ]; then
+  if [ "$profile" = darwin ]; then
+    install_homebrew
+    install_node
+  fi
   install_herdr
 fi
 

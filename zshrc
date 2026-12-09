@@ -12,6 +12,15 @@ export ZSH=$HOME/.dotfiles/zsh.d
 typeset -U PATH
 autoload colors; colors;
 
+# Find Homebrew in a fresh Terminal session before loading completions and tools.
+if ! command -v brew >/dev/null; then
+  if [[ -x /opt/homebrew/bin/brew ]]; then
+    eval "$(/opt/homebrew/bin/brew shellenv zsh)"
+  elif [[ -x /usr/local/bin/brew ]]; then
+    eval "$(/usr/local/bin/brew shellenv zsh)"
+  fi
+fi
+
 #############
 ## PRIVATE ##
 #############

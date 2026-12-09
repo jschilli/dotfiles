@@ -1,36 +1,30 @@
 #!/usr/bin/env sh
+set -eu
 
-set -e
+die() {
+  printf 'dotfiles: %s\n' "$*" >&2
+  exit 1
+}
 
-DOTFILE_PATH=$(pwd)
-export DOTFILE_PATH;
+[ "$(uname -s)" = Darwin ] || die 'this bootstrap is for macOS, see README.md for Linux'
+repo_dir=$HOME/.dotfiles
+repo_url=https://github.com/jschilli/dotfiles.git
 
-# install git stuff
-ln -s $DOTFILE_PATH/gitconfig ~/.gitconfig
-ln -s $DOTFILE_PATH/gitignore ~/.gitignore
-ln -s $DOTFILE_PATH/githelpers ~/.githelpers
-
-# install zsh stuff
-if `which starship`; then
-  # all good
-  echo "starship already installed"
-  else
-  	sh -c "$(curl -fsSL https://starship.rs/install.sh)" -- -y
-
+if ! git_status=$(git --version 2>&1); then
+  printf '%s\n' "$git_status" >&2
+  die 'Git is unavailable. Resolve the error above, then rerun the bootstrap.'
 fi
-# does a zshrc already exist?
-if [ -f ~/.zshrc ]; then
-  echo "zshrc already exists"
-  if grep -q ".dotfiles" ~/.zshrc; then
-    echo "zshrc already has .dotfiles"
-  else
-    echo "zshrc does not have .dotfiles"
-    echo . ~/.dotfiles/zshrc >> ~/.zshrc
-  fi
+
+if [ -e "$repo_dir" ] || [ -L "$repo_dir" ]; then
+  [ -e "$repo_dir/.git" ] && [ -x "$repo_dir/install" ] ||
+    die "refusing to replace existing path: $repo_dir"
+  origin=$(git -C "$repo_dir" remote get-url origin) || die "missing origin in $repo_dir"
+  case "$origin" in
+    "$repo_url"|https://github.com/jschilli/dotfiles|git@github.com:jschilli/dotfiles.git|ssh://git@github.com/jschilli/dotfiles.git) ;;
+    *) die "unexpected origin in $repo_dir" ;;
+  esac
 else
-  echo "zshrc does not exist"
-  ln -s $DOTFILE_PATH/zshrc ~/.zshrc
+  git clone "$repo_url" "$repo_dir"
 fi
 
-#instal bins
-ln -s $DOTFILE_PATH/bin ~/bin
+exec "$repo_dir/install" --profile darwin "$@"
