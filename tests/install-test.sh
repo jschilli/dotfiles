@@ -87,6 +87,18 @@ if command -v zsh >/dev/null 2>&1; then
     [[ "$aliases[lls]" == "ls -lhSr" ]]
     [[ -n "$aliases[zedn]" ]]
   '
+
+  zsh_bin=$(command -v zsh)
+  if ! startup_output=$(HOME=$darwin_home "$zsh_bin" -dfic '
+    set -e
+    PATH=/nonexistent
+    source "$HOME/.dotfiles/zsh.d/azure.zsh"
+    source "$HOME/.dotfiles/zsh.d/aliases.Darwin.sh"
+    [[ "$aliases[a]" == "command ls -Glt" ]]
+  ' 2>&1) || [ -n "$startup_output" ]; then
+    printf 'expected silent Darwin shell setup with the a fallback\n%s\n' "$startup_output" >&2
+    exit 1
+  fi
 fi
 
 printf 'dotfiles installer tests passed\n'
