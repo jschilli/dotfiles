@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync personal shared agent skills from dotfiles
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment="PATH=%h/.local/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=/bin/bash -c 'if ! command -v npx >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1; fi; git -C "$HOME/.dotfiles" pull --ff-only && "$HOME/.dotfiles/bin/sync-agent-skills" --profile personal --apply --prune'
+TimeoutStartSec=600

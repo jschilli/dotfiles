@@ -3,45 +3,346 @@ set -euo pipefail
 
 DOTFILES_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MANIFEST="${AGENT_SKILLS_MANIFEST:-$DOTFILES_ROOT/Skillsfile.json}"
+PROFILE_FILE="${AGENT_SKILLS_PROFILE_FILE:-$HOME/.config/dotfiles/skill-profile}"
+
+CANONICAL_ROOT="$HOME/.agents/skills"
+CLAUDE_ROOT="$HOME/.claude/skills"
+GEMINI_ROOT="$HOME/.gemini/skills"
+ORCA_DIGESTS_AGENTS="$HOME/.agents/.orca-skill-digests"
+ORCA_DIGESTS_SKILLS="$HOME/.agents/skills/.orca-skill-digests"
 
 usage() {
   cat <<'USAGE'
-Usage: sync-agent-skills [--dry-run|--apply]
+Usage: sync-agent-skills [--profile <personal|work>] [--dry-run|--apply] [--prune]
 
-Installs the source-controlled skill selections in Skillsfile.json with the
-standard `npx skills` installer. Global installs target the generic ~/.agents
-root plus Claude Code, making ~/.agents/skills canonical and Claude a symlink
-projection. This command does not remove or quarantine any existing skill.
+Installs the source-controlled skill selections in Skillsfile.json for the
+selected profile using `npx skills`, then projects canonical skills uniformly
+into ~/.claude/skills and ~/.gemini/skills as relative symlinks
+(../../.agents/skills/<name>).
+
+Profile resolution (fail-closed):
+  1. --profile <personal|work>
+  2. ~/.config/dotfiles/skill-profile (single line: personal or work)
+
+If neither is set (or the value is invalid), sync-agent-skills exits non-zero
+without modifying any files.
+
+Options:
+  --profile <personal|work>  Skill profile to sync (overrides config file)
+  --dry-run                  Preview installs, projections, and prune actions (default)
+  --apply                    Execute installs, symlink projections, and optional prune
+  --prune                    Remove unmanaged skills from ~/.agents/skills and
+                             clean stale broken symlinks in ~/.claude/skills and
+                             ~/.gemini/skills while preserving Orca-managed skills
+  -h, --help                 Show this help
+
+Protected paths (never modified):
+  - ~/.agents/.orca-skill-digests (and any skill listed therein)
+  - ~/.gemini/config/skills
+  - ~/.orca/bots/*/skills
 USAGE
 }
 
+die() {
+  printf 'sync-agent-skills: %s\n' "$*" >&2
+  exit 1
+}
+
+usage_error() {
+  printf 'sync-agent-skills: %s\n\n' "$*" >&2
+  usage >&2
+  exit 2
+}
+
+is_safe_skill_name() {
+  local name=$1
+  [ -n "$name" ] || return 1
+  case "$name" in
+    .|..|.*|*/*) return 1 ;;
+  esac
+  return 0
+}
+
+array_contains() {
+  local needle=$1
+  shift
+  local item
+  for item in "$@"; do
+    if [ "$item" = "$needle" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+trim_whitespace() {
+  local value=$1
+  value=${value%$'\r'}
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
+  printf '%s' "$value"
+}
+
+read_profile_file() {
+  local path=$1
+  local line trimmed
+  [ -f "$path" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed=$(trim_whitespace "$line")
+    case "$trimmed" in
+      ""|\#*) continue ;;
+      *)
+        printf '%s' "$trimmed"
+        return 0
+        ;;
+    esac
+  done < "$path"
+  return 1
+}
+
+orca_skills=()
+
+add_orca_skill() {
+  local name=$1
+  is_safe_skill_name "$name" || return 0
+  if ! array_contains "$name" ${orca_skills[@]+"${orca_skills[@]}"}; then
+    orca_skills+=("$name")
+  fi
+}
+
+load_orca_digest_path() {
+  local digest_path=$1
+  local entry base stem skill_name line trimmed token
+
+  if [ -d "$digest_path" ]; then
+    for entry in "$digest_path"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      base=$(basename -- "$entry")
+      case "$base" in
+        .*) continue ;;
+      esac
+      add_orca_skill "$base"
+      stem=$base
+      case "$stem" in
+        *.json) stem=${stem%.json} ;;
+        *.sha256) stem=${stem%.sha256} ;;
+        *.digest) stem=${stem%.digest} ;;
+        *.txt) stem=${stem%.txt} ;;
+      esac
+      if [ "$stem" != "$base" ]; then
+        add_orca_skill "$stem"
+      fi
+      if [ -f "$entry" ]; then
+        case "$base" in
+          *.json)
+            if jq -e 'type == "object" and ((.skills | type) == "array" or (.skills | type) == "object")' "$entry" >/dev/null 2>&1; then
+              while IFS= read -r skill_name; do
+                [ -n "$skill_name" ] && add_orca_skill "$skill_name"
+              done < <(jq -r '
+                if (.skills | type) == "array" then
+                  .skills[] | select(type == "string")
+                else
+                  .skills | keys[]
+                end
+              ' "$entry")
+            fi
+            ;;
+        esac
+      fi
+    done
+  elif [ -f "$digest_path" ]; then
+    if jq -e 'type == "object" or type == "array"' "$digest_path" >/dev/null 2>&1; then
+      while IFS= read -r skill_name; do
+        [ -n "$skill_name" ] && add_orca_skill "$skill_name"
+      done < <(jq -r '
+        if type == "array" then
+          .[] | select(type == "string")
+        elif (.skills | type) == "array" then
+          .skills[] | select(type == "string")
+        elif (.skills | type) == "object" then
+          .skills | keys[]
+        else
+          keys[]
+        end
+      ' "$digest_path")
+    else
+      while IFS= read -r line || [ -n "$line" ]; do
+        trimmed=$(trim_whitespace "$line")
+        case "$trimmed" in
+          ""|\#*) continue ;;
+        esac
+        token=${trimmed%%[[:space:]:=]*}
+        [ -n "$token" ] && add_orca_skill "$token"
+      done < "$digest_path"
+    fi
+  fi
+}
+
+project_skill() {
+  local projection_root=$1
+  local skill=$2
+  local canonical_path="$CANONICAL_ROOT/$skill"
+  local expected_target="../../.agents/skills/$skill"
+  local link_path="$projection_root/$skill"
+  local current_target
+
+  if [ "$mode" = "apply" ]; then
+    if [ ! -e "$canonical_path" ] && [ ! -L "$canonical_path" ]; then
+      printf 'sync-agent-skills: warning: canonical skill missing, skipping projection: %s\n' "$canonical_path" >&2
+      return 0
+    fi
+  fi
+
+  if [ -L "$link_path" ]; then
+    current_target=$(readlink "$link_path")
+    if [ "$current_target" = "$expected_target" ]; then
+      return 0
+    elif [ "$current_target" = "$canonical_path" ] || [ ! -e "$link_path" ]; then
+      if [ "$mode" = "dry-run" ]; then
+        printf 'Would link: %s -> %s\n' "$link_path" "$expected_target"
+      else
+        mkdir -p "$projection_root"
+        ln -sfn "$expected_target" "$link_path"
+        printf 'Linked: %s -> %s\n' "$link_path" "$expected_target"
+      fi
+    else
+      printf 'sync-agent-skills: warning: skipping unmanaged symlink %s -> %s\n' "$link_path" "$current_target" >&2
+    fi
+  elif [ -e "$link_path" ]; then
+    printf 'sync-agent-skills: warning: skipping non-symlink path %s\n' "$link_path" >&2
+  else
+    if [ "$mode" = "dry-run" ]; then
+      printf 'Would link: %s -> %s\n' "$link_path" "$expected_target"
+    else
+      mkdir -p "$projection_root"
+      ln -s "$expected_target" "$link_path"
+      printf 'Linked: %s -> %s\n' "$link_path" "$expected_target"
+    fi
+  fi
+}
+
 mode="dry-run"
-case "${1:-}" in
-  ""|--dry-run) ;;
-  --apply) mode="apply" ;;
-  --help|-h) usage; exit 0 ;;
-  *) usage >&2; exit 2 ;;
+mode_explicit=""
+profile=""
+prune=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --profile)
+      [ "$#" -ge 2 ] || usage_error "--profile requires a value (personal or work)"
+      profile=$2
+      shift 2
+      ;;
+    --profile=*)
+      profile=${1#--profile=}
+      shift
+      ;;
+    --dry-run)
+      if [ "$mode_explicit" = "apply" ]; then
+        usage_error "cannot combine --dry-run and --apply"
+      fi
+      mode="dry-run"
+      mode_explicit="dry-run"
+      shift
+      ;;
+    --apply)
+      if [ "$mode_explicit" = "dry-run" ]; then
+        usage_error "cannot combine --dry-run and --apply"
+      fi
+      mode="apply"
+      mode_explicit="apply"
+      shift
+      ;;
+    --prune)
+      prune=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage_error "unknown argument: $1"
+      ;;
+  esac
+done
+
+if [ -z "$profile" ]; then
+  if profile_from_file=$(read_profile_file "$PROFILE_FILE"); then
+    profile=$profile_from_file
+  else
+    usage_error "no profile specified; pass --profile <personal|work> or write personal|work to $PROFILE_FILE"
+  fi
+fi
+
+case "$profile" in
+  personal|work) ;;
+  *) usage_error "invalid profile '$profile' (expected personal or work)" ;;
 esac
 
-command -v jq >/dev/null || { echo "sync-agent-skills: jq is required" >&2; exit 1; }
-command -v npx >/dev/null || { echo "sync-agent-skills: npx is required" >&2; exit 1; }
-test -f "$MANIFEST" || { echo "sync-agent-skills: missing manifest: $MANIFEST" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || die "jq is required"
+if [ "$mode" = "apply" ]; then
+  command -v npx >/dev/null 2>&1 || die "npx is required"
+fi
+[ -f "$MANIFEST" ] || die "missing manifest: $MANIFEST"
 
-jq -e '
+jq -e --arg profile "$profile" '
   .schemaVersion == 1
   and .runtime.canonicalRoot == "~/.agents/skills"
   and .runtime.canonicalAgent == "cline"
   and .runtime.projectionAgent == "claude-code"
   and (.sources | type == "array" and length > 0)
-  and all(.sources[]; (.repository | type == "string" and length > 0) and (.skills | type == "array" and length > 0))
-' "$MANIFEST" >/dev/null || {
-  echo "sync-agent-skills: invalid manifest" >&2
-  exit 1
-}
+  and all(.sources[];
+    (.repository | type == "string" and length > 0)
+    and (.skills | type == "array" and length > 0)
+    and all(.skills[];
+      type == "string"
+      and length > 0
+      and (contains("/") | not)
+      and . != "."
+      and . != ".."
+      and (startswith(".") | not)
+    )
+    and (.profiles | type == "array" and length > 0 and all(.[]; . == "personal" or . == "work"))
+  )
+  and ([.sources[] | select(.profiles | index($profile))] | length > 0)
+' "$MANIFEST" >/dev/null || die "invalid manifest: $MANIFEST"
 
+if [ "$profile" = "personal" ]; then
+  leaked_repo=$(jq -r '
+    .sources[]
+    | select(.profiles | index("personal"))
+    | .repository
+    | select(test("^(warmhub|warmhub-labs|warmautomation)/"; "i"))
+  ' "$MANIFEST" | head -n 1)
+  if [ -n "$leaked_repo" ]; then
+    die "refusing personal profile sync; work repository tagged personal: $leaked_repo"
+  fi
+fi
+
+load_orca_digest_path "$ORCA_DIGESTS_AGENTS"
+load_orca_digest_path "$ORCA_DIGESTS_SKILLS"
+
+managed_skills=()
 while IFS=$'\t' read -r repository encoded_skills; do
-  IFS=$'\037' read -r -a skills <<< "$encoded_skills"
-  command=(npx --yes skills@1.7.0 add "$repository" --global --agent cline claude-code --yes --skill "${skills[@]}")
+  IFS=$'\037' read -r -a source_skills <<< "$encoded_skills"
+  install_skills=()
+  for skill in "${source_skills[@]}"; do
+    if ! array_contains "$skill" ${managed_skills[@]+"${managed_skills[@]}"}; then
+      managed_skills+=("$skill")
+    fi
+    if array_contains "$skill" ${orca_skills[@]+"${orca_skills[@]}"}; then
+      printf 'sync-agent-skills: warning: skipping Orca-managed skill: %s\n' "$skill" >&2
+      continue
+    fi
+    install_skills+=("$skill")
+  done
+
+  if [ "${#install_skills[@]}" -eq 0 ]; then
+    continue
+  fi
+
+  command=(npx --yes skills@1.7.0 add "$repository" --global --agent cline claude-code --yes --skill "${install_skills[@]}")
 
   if [ "$mode" = "dry-run" ]; then
     printf 'Would run: '
@@ -50,4 +351,87 @@ while IFS=$'\t' read -r repository encoded_skills; do
   else
     "${command[@]}" </dev/null
   fi
-done < <(jq -r '.sources[] | [.repository, (.skills | join("\u001f"))] | @tsv' "$MANIFEST")
+done < <(jq -r --arg profile "$profile" '
+  .sources[]
+  | select(.profiles | index($profile))
+  | [.repository, (.skills | join("\u001f"))]
+  | @tsv
+' "$MANIFEST")
+
+for skill in ${managed_skills[@]+"${managed_skills[@]}"}; do
+  if array_contains "$skill" ${orca_skills[@]+"${orca_skills[@]}"}; then
+    continue
+  fi
+  project_skill "$CLAUDE_ROOT" "$skill"
+  project_skill "$GEMINI_ROOT" "$skill"
+done
+
+if [ "$prune" -eq 1 ]; then
+  pruned_skills=()
+  if [ -d "$CANONICAL_ROOT" ]; then
+    for entry in "$CANONICAL_ROOT"/*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      name=$(basename -- "$entry")
+      is_safe_skill_name "$name" || continue
+      [ "$entry" = "$CANONICAL_ROOT/$name" ] || continue
+
+      if array_contains "$name" ${managed_skills[@]+"${managed_skills[@]}"}; then
+        continue
+      fi
+      if array_contains "$name" ${orca_skills[@]+"${orca_skills[@]}"}; then
+        printf 'Preserving Orca-managed skill: %s\n' "$entry"
+        continue
+      fi
+
+      pruned_skills+=("$name")
+      if [ "$mode" = "dry-run" ]; then
+        printf 'Would prune: %s\n' "$entry"
+      else
+        if [ -L "$entry" ]; then
+          rm -f -- "$entry"
+        else
+          rm -rf -- "$entry"
+        fi
+        printf 'Pruned: %s\n' "$entry"
+      fi
+    done
+  fi
+
+  for projection_root in "$CLAUDE_ROOT" "$GEMINI_ROOT"; do
+    [ -d "$projection_root" ] || continue
+    for entry in "$projection_root"/*; do
+      [ -L "$entry" ] || continue
+      name=$(basename -- "$entry")
+      is_safe_skill_name "$name" || continue
+      [ "$entry" = "$projection_root/$name" ] || continue
+
+      if array_contains "$name" ${orca_skills[@]+"${orca_skills[@]}"}; then
+        continue
+      fi
+
+      is_stale=0
+      if [ ! -e "$entry" ]; then
+        is_stale=1
+      elif [ "$mode" = "dry-run" ] && [ "${#pruned_skills[@]}" -gt 0 ]; then
+        link_target=$(readlink "$entry")
+        target_skill=""
+        case "$link_target" in
+          ../../.agents/skills/*) target_skill=${link_target#../../.agents/skills/} ;;
+          "$CANONICAL_ROOT"/*) target_skill=${link_target#"$CANONICAL_ROOT"/} ;;
+        esac
+        if [ -n "$target_skill" ] && array_contains "$target_skill" "${pruned_skills[@]}"; then
+          is_stale=1
+        fi
+      fi
+
+      if [ "$is_stale" -eq 1 ]; then
+        if [ "$mode" = "dry-run" ]; then
+          printf 'Would prune broken symlink: %s\n' "$entry"
+        else
+          rm -f -- "$entry"
+          printf 'Pruned broken symlink: %s\n' "$entry"
+        fi
+      fi
+    done
+  done
+fi
