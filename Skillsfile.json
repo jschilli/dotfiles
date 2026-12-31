@@ -4,11 +4,18 @@
     "canonicalRoot": "~/.agents/skills",
     "canonicalAgent": "cline",
     "projectionAgent": "claude-code",
-    "projectionRoot": "~/.claude/skills"
+    "projectionRoot": "~/.claude/skills",
+    "projectionRoots": [
+      "~/.claude/skills",
+      "~/.gemini/skills"
+    ]
   },
   "sources": [
     {
       "bucket": "warmhub-marketplace",
+      "profiles": [
+        "work"
+      ],
       "repository": "warmautomation/warmhub-claude-marketplace",
       "skills": [
         "analyze-friction",
@@ -40,6 +47,10 @@
     },
     {
       "bucket": "personal",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "jschilli/agent-skills",
       "skills": [
         "analyze-is-skill-necessary",
@@ -57,6 +68,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "anthropics/skills",
       "skills": [
         "skill-creator"
@@ -64,6 +79,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "crafter-station/skill-kit",
       "skills": [
         "skillkit"
@@ -71,6 +90,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "humanlayer/skills",
       "skills": [
         "build-iterated-agentic-loop",
@@ -79,6 +102,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "kitlangton/skills",
       "skills": [
         "effect"
@@ -86,6 +113,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "mattpocock/skills",
       "skills": [
         "code-review",
@@ -106,6 +137,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "nicobailon/grill-for-unknowns",
       "skills": [
         "grill-for-unknowns"
@@ -113,6 +148,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "ogulcancelik/herdr",
       "skills": [
         "herdr"
@@ -120,6 +159,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "openai/skills",
       "skills": [
         "security-best-practices"
@@ -127,6 +170,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "steipete/oracle",
       "skills": [
         "oracle"
@@ -134,6 +181,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "shadcn/improve",
       "skills": [
         "improve"
@@ -141,6 +192,10 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "personal",
+        "work"
+      ],
       "repository": "trailofbits/skills",
       "skills": [
         "differential-review"
@@ -148,6 +203,9 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "work"
+      ],
       "repository": "warmhub-labs/warmhub-autoresearch-skills",
       "skills": [
         "warmhub-autoresearch"
@@ -155,6 +213,9 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "work"
+      ],
       "repository": "warmhub/agent-vent",
       "skills": [
         "vent"
@@ -162,6 +223,9 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "work"
+      ],
       "repository": "warmhub/warmhub-skills",
       "skills": [
         "find-self-verifying-objectives"
@@ -169,6 +233,9 @@
     },
     {
       "bucket": "personal",
+      "profiles": [
+        "work"
+      ],
       "repository": "jschilli/formation",
       "skills": [
         "formation"
@@ -176,6 +243,9 @@
     },
     {
       "bucket": "public",
+      "profiles": [
+        "work"
+      ],
       "repository": "warmautomation/dev-lanes",
       "skills": [
         "lane"

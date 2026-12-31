@@ -75,6 +75,84 @@ Linux-safe Git configuration, Herdr, and the Claude Code and Codex Herdr
 integrations. It keeps an existing Herdr config. The same
 `--agent-instructions FILE` option works on Linux.
 
+## Shared agent skills (profile-scoped sync)
+
+`Skillsfile.json` declares shared coding-agent skills scoped by machine profile:
+
+- `personal`: `jschilli/agent-skills` plus public upstream skill repositories only
+  (zero `warmhub/*`, `warmhub-labs/*`, `warmautomation/*`, or work-only repos).
+  Intended for personal machines, Home OS nodes, and Linux orbit hosts.
+- `work`: `personal` plus WarmHub and work-only skill repositories.
+
+### Configure profile and run sync
+
+`bin/sync-agent-skills` fails closed unless you pass `--profile <personal|work>`
+or configure `~/.config/dotfiles/skill-profile`.
+
+```sh
+mkdir -p "$HOME/.config/dotfiles"
+printf 'personal\n' > "$HOME/.config/dotfiles/skill-profile"
+
+# Safe preview (default mode is --dry-run)
+~/.dotfiles/bin/sync-agent-skills --dry-run
+
+# Apply installs and project relative symlinks into ~/.claude/skills and ~/.gemini/skills
+~/.dotfiles/bin/sync-agent-skills --profile personal --apply
+
+# Apply and remove unmanaged canonical skills plus stale broken projection symlinks
+~/.dotfiles/bin/sync-agent-skills --profile personal --apply --prune
+```
+
+Installed skills live canonically in `~/.agents/skills` and are projected as
+relative symlinks (`../../.agents/skills/<name>`) into both `~/.claude/skills`
+and `~/.gemini/skills` so Claude Code, Codex, and Antigravity discover the same
+set. Sync and `--prune` never modify `~/.gemini/config/skills`,
+`~/.agents/.orca-skill-digests` (or any skill listed there), or
+`~/.orca/bots/*/skills/`.
+
+### Personal `AGENTS.md` template
+
+For personal or Home OS machines that should not receive work-specific global
+instructions, install the tracked personal template:
+
+```sh
+~/.dotfiles/install --without-tools --agent-instructions ~/.dotfiles/agents/AGENTS.personal.md
+```
+
+### Periodic sync on macOS (`launchd`)
+
+`launchd/com.jschilli.sync-agent-skills.plist` runs daily at 05:00 and at login
+(`RunAtLoad`), pulling `~/.dotfiles` fast-forward and running
+`sync-agent-skills --profile personal --apply --prune`. Because `launchd` does
+not expand `~` or `$HOME` in `StandardOutPath`/`StandardErrorPath`, substitute
+`__HOME__` when installing:
+
+```sh
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+sed "s|__HOME__|$HOME|g" "$HOME/.dotfiles/launchd/com.jschilli.sync-agent-skills.plist" \
+  > "$HOME/Library/LaunchAgents/com.jschilli.sync-agent-skills.plist"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jschilli.sync-agent-skills.plist"
+```
+
+Logs write to `~/Library/Logs/sync-agent-skills.out.log` and
+`~/Library/Logs/sync-agent-skills.err.log`.
+
+### Periodic sync on Linux (`systemd` user timer)
+
+For Linux orbit machines (Proxmox, NUC, MS-A2, etc.), install the user service
+and timer units:
+
+```sh
+mkdir -p "$HOME/.config/systemd/user"
+cp "$HOME/.dotfiles/systemd/sync-agent-skills.service" "$HOME/.config/systemd/user/"
+cp "$HOME/.dotfiles/systemd/sync-agent-skills.timer" "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now sync-agent-skills.timer
+```
+
+On headless Linux nodes where the user is not logged in interactively, also run
+`loginctl enable-linger "$USER"` so user timers execute on schedule.
+
 ## Update
 
 ```sh
@@ -85,5 +163,6 @@ git -C ~/.dotfiles pull --ff-only
 The repository and installed configuration survive VM rebuilds when the home
 directory is on a persistent volume.
 
-Run `make test-install` from the checkout to exercise both profiles and the
-bootstrap in temporary homes.
+Run `make test-install` and `make test-skills` from the checkout to exercise
+the installer, bootstrap, and profile-scoped skill sync in isolated temporary
+homes.
